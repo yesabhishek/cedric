@@ -1,6 +1,9 @@
+import subprocess
+
+import pytest
 from typer.testing import CliRunner
 
-from cedric import cli
+from cedric import __version__, cli
 from cedric.cli import app, legacy_setup
 
 runner = CliRunner()
@@ -30,7 +33,7 @@ def test_version_command():
     result = runner.invoke(app, ["--version"])
 
     assert result.exit_code == 0
-    assert "Cedric 2.0.3" in result.output
+    assert f"Cedric {__version__}" in result.output
 
 
 def test_init_with_recommended_defaults(tmp_path):
@@ -41,6 +44,7 @@ def test_init_with_recommended_defaults(tmp_path):
             "--target-dir",
             str(tmp_path),
             "--no-input",
+            "--no-sync",
         ],
     )
 
@@ -66,6 +70,7 @@ def test_init_with_non_default_answers(tmp_path):
             "--target-dir",
             str(tmp_path),
             "--no-input",
+            "--no-sync",
         ],
     )
 
@@ -147,3 +152,48 @@ def test_legacy_templates_command_shows_migration_message():
     assert "has been removed" in result.output
     assert "cedric init" in result.output
     assert "Traceback" not in result.output
+
+
+def _init(tmp_path, *extra):
+    return runner.invoke(app, ["init", "--target-dir", str(tmp_path), "--no-input", *extra])
+
+
+@pytest.mark.parametrize("returncode", [0, 2])
+def test_init_syncs_dependencies_with_uv(tmp_path, monkeypatch, returncode):
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, returncode)
+
+    monkeypatch.setenv("VIRTUAL_ENV", "/somewhere/else")
+    monkeypatch.setattr(cli.shutil, "which", lambda _name: "/bin/uv")
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    result = _init(tmp_path)
+
+    [(command, kwargs)] = calls
+    assert command == ["/bin/uv", "sync"]
+    assert kwargs["cwd"] == (tmp_path / "my_api").resolve()
+    assert "VIRTUAL_ENV" not in kwargs["env"]
+    assert result.exit_code == (0 if returncode == 0 else 1)
+    assert ("Dependency install failed" in result.output) == (returncode != 0)
+
+
+def test_init_without_uv_still_generates_and_explains(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli.shutil, "which", lambda _name: None)
+    result = _init(tmp_path)
+
+    assert result.exit_code == 0
+    assert "uv was not found" in result.output
+    assert (tmp_path / "my_api" / "pyproject.toml").exists()
+
+
+def test_init_rejects_unsupported_combination_without_touching_existing_project(tmp_path):
+    existing = tmp_path / "my_api" / "keep.txt"
+    existing.parent.mkdir()
+    existing.write_text("keep")
+    result = _init(tmp_path, "--force", "--framework", "django", "--database", "turso")
+
+    assert result.exit_code == 1
+    assert "Turso" in result.output
+    assert existing.exists()

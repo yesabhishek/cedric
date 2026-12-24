@@ -18,9 +18,9 @@ if [[ -z "${WHEEL_PATH}" ]]; then
   exit 1
 fi
 
-echo "[3/7] Reinstalling in pipx from local wheel: ${WHEEL_PATH}"
-pipx uninstall cedric >/dev/null 2>&1 || true
-pipx install "${WHEEL_PATH}" --force
+echo "[3/7] Reinstalling with uv tool from local wheel: ${WHEEL_PATH}"
+uv tool install --force "${WHEEL_PATH}"
+export PATH="$(uv tool dir --bin):${PATH}"
 
 echo "[4/7] Validating basic CLI availability"
 cedric --version
@@ -65,11 +65,12 @@ test -d "${TMP_BASE}/smoke_default"
 
 echo "[5a/7] Smoke test: generated FastAPI auth works"
 FASTAPI_APP="${TMP_BASE}/smoke_default"
-grep -q '"bcrypt>=5.0"' "${FASTAPI_APP}/pyproject.toml"
+grep -q '"bcrypt>=' "${FASTAPI_APP}/pyproject.toml"
 ! grep -R "passlib\\|OAuth2PasswordBearer\\|CryptContext" "${FASTAPI_APP}/app/auth.py"
 grep -q "HTTPBearer" "${FASTAPI_APP}/app/auth.py"
 pushd "${FASTAPI_APP}" >/dev/null
-uv sync
+uv sync --locked
+uv run pytest -q
 PORT="$(free_port)"
 uv run uvicorn app.main:app --host 127.0.0.1 --port "${PORT}" >server.log 2>&1 &
 SERVER_PID="$!"
@@ -77,7 +78,7 @@ wait_for_health "http://127.0.0.1:${PORT}"
 
 EMAIL="smoke-$(date +%s)@example.com"
 REGISTER_STATUS="$(
-  curl -sS -o /tmp/cedric-register.json -w '%{http_code}' \
+  curl -sS -o /dev/null -w '%{http_code}' \
     -X POST "http://127.0.0.1:${PORT}/auth/register" \
     -H 'Content-Type: application/json' \
     -d "{\"email\":\"${EMAIL}\",\"password\":\"short-password\",\"name\":\"Smoke User\"}"
@@ -94,7 +95,7 @@ TOKEN="$(printf '%s' "${LOGIN_JSON}" | uv run python -c 'import json,sys; print(
 test -n "${TOKEN}"
 
 ME_STATUS="$(
-  curl -sS -o /tmp/cedric-me.json -w '%{http_code}' \
+  curl -sS -o /dev/null -w '%{http_code}' \
     "http://127.0.0.1:${PORT}/auth/me" \
     -H "Authorization: Bearer ${TOKEN}"
 )"

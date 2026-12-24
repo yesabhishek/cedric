@@ -9,7 +9,7 @@ project output.
 ```bash
 git clone https://github.com/yesabhishek/cedric.git
 cd cedric
-uv sync --extra dev
+uv sync
 ```
 
 ## Local Checks
@@ -19,6 +19,7 @@ Run these before opening a pull request:
 ```bash
 uv run pytest
 uv run ruff check .
+uv audit --preview-features audit-command
 uv build
 ```
 
@@ -27,7 +28,10 @@ uv build
 When editing generated project templates:
 
 - Generate at least one project for each affected framework.
-- Run `cedric doctor <project>` against generated output.
+- Run `uv run ruff check .` and `uv run pytest` inside the generated project.
+- Set dependency floors to current releases, and update `UV_VERSION` and
+  `PYTHON_VERSIONS` in `cedric/catalog.py` when newer ones are stable.
+- If models change, regenerate the Django migration with `makemigrations`.
 - Keep generated docs aligned with generated files.
 - Avoid hard-coded secrets, personal paths, or environment-specific credentials.
 

@@ -28,8 +28,11 @@ class ProjectSpec(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str) -> str:
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", value):
-            raise ValueError("Use letters, numbers, underscores, or hyphens; start with a letter.")
+        if not re.fullmatch(r"[A-Za-z]([A-Za-z0-9_-]*[A-Za-z0-9])?", value):
+            raise ValueError(
+                "Use letters, numbers, underscores, or hyphens; "
+                "start with a letter and end with a letter or number."
+            )
         return value
 
     @field_validator("framework")

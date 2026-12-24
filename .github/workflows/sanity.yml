@@ -17,7 +17,9 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check release documentation style
         run: |
@@ -48,24 +50,26 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - "3.10"
           - "3.11"
           - "3.12"
+          - "3.13"
+          - "3.14"
+          - "3.15"
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.14.0"
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked
 
       - name: Lint
         run: uv run ruff check .
@@ -73,49 +77,68 @@ jobs:
       - name: Test
         run: uv run pytest
 
+      - name: Check dependencies for known vulnerabilities
+        run: uv audit --locked --preview-features audit-command
+
       - name: Build package
         run: uv build
 
   generated-projects:
-    name: Generated project smoke tests
+    name: Generated ${{ matrix.framework }} with ${{ matrix.database }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - framework: fastapi
-            database: sqlite
-          - framework: django
-            database: postgres-local
-          - framework: flask
-            database: neon
+          - { framework: fastapi, database: sqlite }
+          - { framework: fastapi, database: postgres-local }
+          - { framework: fastapi, database: turso }
+          - { framework: django, database: sqlite }
+          - { framework: django, database: postgres-local }
+          - { framework: flask, database: sqlite }
+          - { framework: flask, database: postgres-local }
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
-
-      - name: Install dependencies
-        run: uv sync --extra dev
+          version: "0.14.0"
 
       - name: Generate project
         run: |
-          mkdir -p /tmp/cedric-smoke
-          uv run cedric init --name sample_${{ matrix.framework }} \
+          uv run --locked --python 3.15 cedric init --name sample \
             --framework ${{ matrix.framework }} \
             --database ${{ matrix.database }} \
-            --target-dir /tmp/cedric-smoke \
+            --target-dir "$RUNNER_TEMP" \
             --no-input
 
-      - name: Check generated docs
+      - name: Lint, test, and audit the generated project
+        working-directory: ${{ runner.temp }}/sample
         run: |
-          test -f /tmp/cedric-smoke/sample_${{ matrix.framework }}/README.md
-          test -f /tmp/cedric-smoke/sample_${{ matrix.framework }}/AGENTS.md
-          test -f /tmp/cedric-smoke/sample_${{ matrix.framework }}/docs/openapi.yaml
+          uv run --locked ruff check .
+          uv run --locked pytest
+          uv audit --locked --preview-features audit-command
+
+      # Turso needs a hosted database, so its container cannot start here.
+      - name: Start the generated containers and use the auth API
+        if: matrix.database != 'turso'
+        working-directory: ${{ runner.temp }}/sample
+        run: |
+          docker compose up --build --detach
+          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors \
+            http://127.0.0.1:8000/health
+          json='{"email":"ci@example.com","password":"correct horse battery","name":"CI"}'
+          for route in register login; do
+            curl --fail-with-body --silent --show-error -H 'Content-Type: application/json' \
+              -d "$json" "http://127.0.0.1:8000/auth/$route"
+          done
+
+      - name: Show container logs
+        if: failure()
+        working-directory: ${{ runner.temp }}/sample
+        run: docker compose logs

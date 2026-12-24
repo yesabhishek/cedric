@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Annotated
 
@@ -56,6 +59,7 @@ def main(
         console.print(help_text)
         raise typer.Exit()
 
+
 @app.command("init")
 def init_project(
     target_dir: Annotated[
@@ -89,6 +93,13 @@ def init_project(
         Audience | None,
         typer.Option("--audience", help="README audience preset override."),
     ] = None,
+    sync: Annotated[
+        bool,
+        typer.Option(
+            "--sync/--no-sync",
+            help="Install the latest compatible dependencies and write uv.lock with uv.",
+        ),
+    ] = True,
 ) -> None:
     """Start the interactive setup wizard for a new backend project."""
 
@@ -112,14 +123,47 @@ def init_project(
         console.print(Panel(str(exc), title="Generation failed", style="cedric.error"))
         raise typer.Exit(1) from exc
 
+    synced = sync and _uv_sync(root)
+    steps = [f"cd {root.name}"]
+    if not synced:
+        steps.append("uv sync")
+    if spec.framework == "django":
+        steps.append("uv run python manage.py migrate")
+    steps.append("./scripts/dev.sh")
     console.print(
         Panel(
             f"[cedric.ok]Generated[/] [cedric.path]{root}[/]\n"
-            "Next: `cd {}` then `uv sync`.".format(root.name),
+            "Next:\n" + "\n".join(f"  {step}" for step in steps),
             title="Cedric complete",
             border_style="cedric.ok",
         )
     )
+
+
+def _uv_sync(root: Path) -> bool:
+    """Install dependencies and write uv.lock. Return False when uv is not installed."""
+
+    uv = shutil.which("uv")
+    if uv is None:
+        console.print(
+            "uv was not found, so dependencies were not installed. "
+            "Install it from https://docs.astral.sh/uv/ and run `uv sync` in the project.",
+            style="cedric.error",
+        )
+        return False
+    # Cedric may itself run inside a virtual environment that uv should ignore here.
+    environment = {key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"}
+    if subprocess.run([uv, "sync"], cwd=root, env=environment, check=False).returncode != 0:
+        console.print(
+            Panel(
+                f"The project was generated in {root}, but `uv sync` failed.\n"
+                "Fix the error above, then run `uv sync` in the project.",
+                title="Dependency install failed",
+                style="cedric.error",
+            )
+        )
+        raise typer.Exit(1)
+    return True
 
 
 LEGACY_CONTEXT = {"allow_extra_args": True, "ignore_unknown_options": True}
@@ -259,15 +303,10 @@ def _prompt_text_for(key: str, default: str) -> str:
     if key == "name":
         return f"Project name (recommended: {default}) > "
     if key == "framework":
-        return (
-            f"Framework [{', '.join(FRAMEWORKS)}] (recommended: {default}) > "
-        )
+        return f"Framework [{', '.join(FRAMEWORKS)}] (recommended: {default}) > "
     if key == "database":
         return f"Database [{', '.join(DATABASES)}] (recommended: {default}) > "
-    return (
-        "Audience [human-developer, ai-agent, dual] "
-        f"(recommended: {default}) > "
-    )
+    return f"Audience [human-developer, ai-agent, dual] (recommended: {default}) > "
 
 
 def _validate_step(key: str, value: str) -> str | None:
@@ -282,9 +321,7 @@ def _validate_step(key: str, value: str) -> str | None:
     if key == "database" and value not in DATABASES:
         return f"Unsupported database `{value}`. Choose from: {', '.join(DATABASES)}."
     if key == "audience" and value not in {"human-developer", "ai-agent", "dual"}:
-        return (
-            f"Unsupported audience `{value}`. Choose from: human-developer, ai-agent, dual."
-        )
+        return f"Unsupported audience `{value}`. Choose from: human-developer, ai-agent, dual."
     return None
 
 

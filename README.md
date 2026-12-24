@@ -35,11 +35,12 @@ Each generated project is intended to run immediately after dependency
 installation. Cedric currently generates:
 
 - A Django, FastAPI, or Flask backend.
-- A `pyproject.toml` managed with `uv`.
+- A `pyproject.toml` managed with `uv`, and a `uv.lock` with the latest compatible dependencies.
+- A local `.env` with a unique signing key.
 - Database configuration for SQLite, Turso/libSQL, local Postgres, Neon, or AWS RDS.
 - JWT authentication endpoints for account creation, login, refresh, logout, current user, and password reset stub.
 - OpenAPI documentation in the native style of the selected framework.
-- Dockerfile, Docker Compose, GitHub Actions CI, tests, docs, and local development scripts.
+- Dockerfile, Docker Compose, GitHub Actions CI with a dependency vulnerability check, Dependabot, tests, docs, and local development scripts.
 - `.cedric/project.json` metadata that records the selected framework, database, auth module, audience, package name, and enabled modules.
 - `AGENTS.md` so coding agents have a clear project contract.
 
@@ -48,9 +49,8 @@ entrypoint is `cedric init`.
 
 ## Requirements
 
-- Python 3.10 or newer.
-- `pip`, `pipx`, or another Python package installer.
-- `uv` for working inside generated projects.
+- `uv`, which installs Cedric, generated project dependencies, and Python itself when needed.
+- Python 3.11 or newer to run Cedric. Generated projects use Python 3.15, or 3.13 with Turso.
 - Docker if you plan to use generated Docker Compose files.
 
 Install `uv` from the official project if it is not already available:
@@ -61,16 +61,17 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 ## Install Cedric
 
-Install the latest published package:
+Run the latest version without installing it:
 
 ```bash
-pip install --upgrade cedric
+uvx cedric@latest init
 ```
 
-For isolated CLI usage:
+Or install the command:
 
 ```bash
-pipx install cedric
+uv tool install cedric
+uv tool upgrade cedric
 ```
 
 Confirm the installed version:
@@ -85,7 +86,7 @@ For local development on Cedric itself:
 ```bash
 git clone https://github.com/yesabhishek/cedric.git
 cd cedric
-uv sync --extra dev
+uv sync
 uv run cedric --help
 ```
 
@@ -96,6 +97,10 @@ Use the guided wizard:
 ```bash
 cedric init
 ```
+
+Cedric then runs `uv sync`, which installs the latest compatible dependencies and
+writes `uv.lock`. Commit that file. Pass `--no-sync` to skip this step, for example
+when working offline.
 
 Use non-interactive flags for scripts or repeatable setup:
 
@@ -145,8 +150,6 @@ Create and run:
 ```bash
 cedric init --name my_api --framework fastapi --database sqlite --no-input
 cd my_api
-uv sync
-cp .env.example .env
 ./scripts/dev.sh
 ```
 
@@ -168,8 +171,6 @@ Create and run:
 ```bash
 cedric init --name my_service --framework django --database sqlite --no-input
 cd my_service
-uv sync
-cp .env.example .env
 uv run python manage.py migrate
 ./scripts/dev.sh
 ```
@@ -182,7 +183,7 @@ uv run python manage.py runserver
 
 Open:
 
-- App: `http://127.0.0.1:8000/`
+- Swagger UI: `http://127.0.0.1:8000/api/docs/`
 - Schema: `http://127.0.0.1:8000/api/schema/`
 
 ### Flask
@@ -192,8 +193,6 @@ Create and run:
 ```bash
 cedric init --name my_gateway --framework flask --database sqlite --no-input
 cd my_gateway
-uv sync
-cp .env.example .env
 ./scripts/dev.sh
 ```
 
@@ -226,6 +225,7 @@ Options:
 | `--target-dir <path>` | Parent directory where the project should be created. |
 | `--force` | Replace an existing project directory. |
 | `--no-input` | Use provided values or recommended defaults without prompts. |
+| `--sync / --no-sync` | Install dependencies and write `uv.lock` with `uv`. On by default. |
 | `--help` | Show command help. |
 
 Default non-interactive values:
@@ -256,7 +256,7 @@ instead of mutating projects.
 | Preset | Default URL | Notes |
 | --- | --- | --- |
 | `sqlite` | `sqlite:///./data/app.db` | Zero-config local file storage. |
-| `turso` | `libsql://your-database.turso.io` | SQLite-compatible hosted database. Requires `TURSO_AUTH_TOKEN`. |
+| `turso` | `libsql://your-database.turso.io` | SQLite-compatible hosted database. Requires `TURSO_AUTH_TOKEN`. FastAPI and Flask only. |
 | `postgres-local` | `postgresql+psycopg://app:app@localhost:5432/app` | Local Postgres wired to Docker Compose. |
 | `neon` | `postgresql+psycopg://user:password@ep-example.neon.tech/app?sslmode=require` | Serverless Postgres. Replace with your Neon pooled URL. |
 | `aws-rds` | `postgresql+psycopg://user:password@your-rds-endpoint.amazonaws.com:5432/app` | Managed Postgres. Use SSL and deployment secrets. |
@@ -269,7 +269,10 @@ Typical generated project:
 .
 |-- .cedric/
 |   `-- project.json
+|-- .env
 |-- .env.example
+|-- .github/
+|-- .python-version
 |-- AGENTS.md
 |-- Dockerfile
 |-- README.md
@@ -286,7 +289,8 @@ Typical generated project:
 |-- pyproject.toml
 |-- scripts/
 |   `-- dev.sh
-`-- tests/
+|-- tests/
+`-- uv.lock
 ```
 
 Django projects also include `manage.py` and an `authentication/` app.
@@ -300,15 +304,21 @@ Cedric scaffolds the same auth surface across supported frameworks:
 | --- | --- | --- |
 | `POST` | `/auth/register` | Create an account. |
 | `POST` | `/auth/login` | Return access and refresh tokens. |
-| `POST` | `/auth/refresh` | Refresh tokens. |
+| `POST` | `/auth/refresh` | Exchange a refresh token for a new token pair. |
 | `POST` | `/auth/logout` | Logout hook. |
 | `GET` | `/auth/me` | Return the current authenticated user. |
 | `POST` | `/auth/password-reset` | Stub for a future reset flow. |
 
-FastAPI projects use direct `bcrypt` hashing and HTTP Bearer auth in Swagger.
-Users are stored in the selected database by default. Passwords longer than
-bcrypt's 72-byte limit are rejected with validation errors instead of server
-errors.
+All frameworks store users in the selected database and require HTTP Bearer
+tokens on protected routes. Access tokens last 15 minutes and refresh tokens last
+7 days, and neither is accepted in place of the other. Passwords need at least 8
+characters.
+
+FastAPI and Flask hash passwords with `bcrypt` and reject passwords over its
+72-byte limit. Django uses its own password hashing and validators.
+
+Apps do not start unless `SECRET_KEY` has at least 32 characters. Cedric writes a
+unique one to the local `.env`.
 
 The generated auth is a practical starting point, not a full identity platform.
 Before production, review:
@@ -316,6 +326,7 @@ Before production, review:
 - Rate limits for login and password reset.
 - Email delivery for password reset.
 - Secret management for JWT signing keys.
+- Token revocation. Tokens are stateless, so logout does not cancel issued tokens.
 - Audit logging and account lifecycle requirements.
 
 ## OpenAPI
@@ -325,7 +336,7 @@ Generated projects expose framework-native schema endpoints:
 | Framework | Schema endpoint | Interactive docs |
 | --- | --- | --- |
 | FastAPI | `/openapi.json` | `/docs` |
-| Django | `/api/schema/` | Depends on how you serve drf-spectacular views. |
+| Django | `/api/schema/` | `/api/docs/` |
 | Flask | `/openapi.json` | Depends on flask-smorest UI configuration. |
 
 Every project also includes `docs/openapi.yaml` as a concise contract reference
@@ -348,7 +359,7 @@ guesswork and keep generated projects consistent.
 Install development dependencies:
 
 ```bash
-uv sync --extra dev
+uv sync
 ```
 
 Run checks:
@@ -356,6 +367,7 @@ Run checks:
 ```bash
 uv run ruff check .
 uv run pytest
+uv audit --preview-features audit-command
 uv build
 uvx twine check dist/*
 ```
@@ -366,7 +378,7 @@ Run the local reinstall smoke workflow:
 ./scripts/reinstall_local_and_test.sh
 ```
 
-That script builds the local package, reinstalls it with `pipx`, generates sample
+That script builds the local package, reinstalls it with `uv tool`, generates sample
 projects, and HTTP-tests generated FastAPI auth.
 
 ## Release Workflow
@@ -374,10 +386,11 @@ projects, and HTTP-tests generated FastAPI auth.
 Releases are published from GitHub tags through `.github/workflows/release.yml`.
 The release workflow:
 
-1. Builds the source distribution and wheel.
-2. Runs lint, tests, and `twine check`.
-3. Creates a GitHub Release with artifacts attached.
-4. Publishes to PyPI using the protected `pypi` environment.
+1. Checks that the tag matches the package version.
+2. Runs lint, tests, and a dependency vulnerability check.
+3. Builds and checks the source distribution and wheel.
+4. Publishes to PyPI from the `pypi` environment.
+5. Creates a GitHub Release with artifacts attached.
 
 See `RELEASE.md` for the operational release checklist.
 
@@ -389,12 +402,16 @@ You are probably running an older generated app or a stale virtual environment.
 Regenerate the app with the latest Cedric and sync dependencies:
 
 ```bash
-pip install --upgrade cedric
+uv tool upgrade cedric
 cedric init --name my_api --framework fastapi --database sqlite --force --no-input
 cd my_api
-uv sync
 uv run python -c "import bcrypt; print(bcrypt.__version__)"
 ```
+
+### The app stops with a `SECRET_KEY` error
+
+`.env` is not committed, so a fresh clone does not have one. Run
+`cp .env.example .env` and set `SECRET_KEY` using the command in that file.
 
 ### `cedric --version` changed but my generated app did not
 
