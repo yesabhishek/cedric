@@ -1,7 +1,13 @@
+import ast
 import json
+import stat
+import tomllib
 
+import pytest
+
+from cedric.catalog import DATABASES, FRAMEWORKS
 from cedric.doctor import ok, run_doctor
-from cedric.generator import add_module, generate_project
+from cedric.generator import GenerationError, add_module, generate_project
 from cedric.models import ProjectSpec
 
 
@@ -23,8 +29,9 @@ def test_generate_fastapi_project(tmp_path):
     db = (root / "app" / "db.py").read_text(encoding="utf-8")
     main = (root / "app" / "main.py").read_text(encoding="utf-8")
     openapi = (root / "docs" / "openapi.yaml").read_text(encoding="utf-8")
-    assert '"bcrypt>=5.0"' in pyproject
+    assert '"bcrypt>=5.1.0"' in pyproject
     assert "passlib" not in pyproject
+    assert "python-jose" not in pyproject
     assert "HTTPBearer" in auth
     assert "OAuth2PasswordBearer" not in auth
     assert "CryptContext" not in auth
@@ -108,15 +115,17 @@ def test_doctor_reports_missing_env(tmp_path):
     assert any(check.name == ".env.example" and not check.ok for check in checks)
 
 
-def test_generated_dockerfile_does_not_copy_uv_lock(tmp_path):
+def test_generated_dockerfile_uses_lockfile_and_non_root_user(tmp_path):
     root = generate_project(
         ProjectSpec(name="api", framework="fastapi", database="sqlite"),
         tmp_path,
     )
 
     dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
-    assert "COPY pyproject.toml ./" in dockerfile
-    assert "uv.lock" not in dockerfile
+    assert "COPY pyproject.toml uv.lock ./" in dockerfile
+    assert "uv sync --locked --no-dev" in dockerfile
+    assert "USER app" in dockerfile
+    assert "--reload" not in dockerfile
 
 
 def test_readme_human_audience_framework_and_database_conditionals(tmp_path):
@@ -124,7 +133,7 @@ def test_readme_human_audience_framework_and_database_conditionals(tmp_path):
         ProjectSpec(
             name="api",
             framework="django",
-            database="turso",
+            database="postgres-local",
             audience="human-developer",
         ),
         tmp_path,
@@ -134,8 +143,7 @@ def test_readme_human_audience_framework_and_database_conditionals(tmp_path):
     assert "uv run python manage.py migrate" in readme
     assert "uv run python manage.py runserver" in readme
     assert "Schema endpoint: `/api/schema/`" in readme
-    assert "Open the app at `/` and the schema at `/api/schema/`." in readme
-    assert "Set both `DATABASE_URL` and `TURSO_AUTH_TOKEN`" in readme
+    assert "Open Swagger UI at `/api/docs/` or the schema at `/api/schema/`." in readme
     assert "## Day-1 Workflow (Human Developer)" in readme
     assert "## Agent Workflow" not in readme
 
@@ -177,3 +185,55 @@ def test_readme_dual_audience_contains_both_sections(tmp_path):
     assert "## Agent Workflow" in readme
     assert "uv run flask --app app run --debug" in readme
     assert "Open the schema at `/openapi.json`." in readme
+
+
+ALL_PRESETS = [
+    (framework, database)
+    for framework in FRAMEWORKS
+    for database in DATABASES
+    if (framework, database) != ("django", "turso")
+]
+
+
+@pytest.mark.parametrize(("framework", "database"), ALL_PRESETS)
+def test_every_preset_renders_valid_files(tmp_path, framework, database):
+    root = generate_project(
+        ProjectSpec(name="sample", framework=framework, database=database), tmp_path
+    )
+
+    for path in root.rglob("*.py"):
+        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    for path in (item for item in root.rglob("*") if item.is_file()):
+        text = path.read_text(encoding="utf-8")
+        assert "{%" not in text and "{{" not in text, path
+        assert "cedric doctor" not in text and "cedric add" not in text, path
+        assert "change-me" not in text, path
+
+
+def test_env_has_unique_private_secret_and_example_has_none(tmp_path):
+    def secret(path):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        return next(line for line in lines if line.startswith("SECRET_KEY=")).split("=", 1)[1]
+
+    roots = [
+        generate_project(ProjectSpec(name=name, framework="fastapi"), tmp_path)
+        for name in ("one", "two")
+    ]
+
+    assert len(secret(roots[0] / ".env")) >= 32
+    assert secret(roots[0] / ".env") != secret(roots[1] / ".env")
+    assert secret(roots[0] / ".env.example") == ""
+    assert stat.S_IMODE((roots[0] / ".env").stat().st_mode) == 0o600
+    assert ".env\n" in (roots[0] / ".gitignore").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["fastapi", "FastAPI", "ruff"])
+def test_project_name_must_not_shadow_a_dependency(tmp_path, name):
+    with pytest.raises(GenerationError, match="depends on"):
+        generate_project(ProjectSpec(name=name, framework="fastapi"), tmp_path)
+
+
+def test_django_with_turso_is_rejected(tmp_path):
+    with pytest.raises(GenerationError, match="Turso"):
+        generate_project(ProjectSpec(name="api", framework="django", database="turso"), tmp_path)

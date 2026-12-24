@@ -12,8 +12,9 @@ def test_project_spec_normalizes_package_names():
 
 
 def test_project_spec_rejects_invalid_names():
-    with pytest.raises(ValueError):
-        ProjectSpec(name="123-api", framework="fastapi")
+    for name in ("123-api", "api-", "api_", "../api", "a b", ""):
+        with pytest.raises(ValueError):
+            ProjectSpec(name=name, framework="fastapi")
 
 
 def test_project_spec_rejects_invalid_audience():

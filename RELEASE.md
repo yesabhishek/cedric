@@ -6,7 +6,7 @@ through a protected `pypi` environment.
 
 ## Required GitHub Settings
 
-Before the first v2 release:
+These are set once per repository:
 
 - Create a GitHub environment named `pypi`.
 - Add required reviewer approval to the `pypi` environment.
@@ -22,11 +22,12 @@ PyPI and create a fresh project-scoped token before adding it to GitHub.
 From a clean local checkout:
 
 ```bash
-git checkout -b codex/cedric-v2-release
+git checkout -b release/2.1.0
 git status
 ```
 
-Review all changed files before staging:
+Set the version in `cedric/__init__.py`, which is the only place it is defined, and
+add a `CHANGELOG.md` entry. Review all changed files before staging:
 
 ```bash
 git diff --stat
@@ -36,9 +37,10 @@ git diff
 ## 2. Run Local Checks
 
 ```bash
-uv sync --extra dev
+uv sync --locked
 uv run ruff check .
 uv run pytest
+uv audit --preview-features audit-command
 uv build
 uvx twine check dist/*
 ```
@@ -54,13 +56,13 @@ find . -type d -name __pycache__ -prune -exec rm -rf {} +
 
 ```bash
 git add .
-git commit -m "Release Cedric v2 CLI rewrite"
-git push -u origin codex/cedric-v2-release
+git commit -m "Release Cedric 2.1.0"
+git push -u origin release/2.1.0
 ```
 
 ## 4. Open a Pull Request
 
-Open a pull request from `codex/cedric-v2-release` into `main`.
+Open a pull request from `release/2.1.0` into `main`.
 
 Use the pull request template checklist. Ask Codex to review the PR for:
 
@@ -79,25 +81,26 @@ After the pull request is merged into `main`:
 ```bash
 git checkout main
 git pull origin main
-git tag v2.0.3
-git push origin v2.0.3
+git tag v2.1.0
+git push origin v2.1.0
 ```
 
 The `Release` workflow will:
 
-- Build the package.
-- Validate package metadata with `twine check`.
-- Create a GitHub Release with the source distribution and wheel attached.
-- Wait for approval in the protected `pypi` environment.
+- Stop if the tag does not match the package version.
+- Lint, test, and check dependencies for known vulnerabilities.
+- Build the package, validate its metadata, and run the built wheel.
+- Wait for approval, if the `pypi` environment has required reviewers.
 - Publish `cedric` to production PyPI with `PYPI_API_TOKEN`.
+- Create a GitHub Release with the source distribution and wheel attached.
 
 ## 6. Manual Release Option
 
 The `Release` workflow also supports manual dispatch from GitHub Actions.
-Provide the release tag, for example:
+Provide an existing release tag, for example:
 
 ```text
-v2.0.3
+v2.1.0
 ```
 
 Prefer tag-based releases for normal publishing.
@@ -108,14 +111,13 @@ After the `publish-pypi` job succeeds, replace the version with the released
 version:
 
 ```bash
-python -m pip install --upgrade cedric==2.0.3
-cedric --version
-cedric --help
+uvx cedric@2.1.0 --version
+uvx cedric@2.1.0 --help
 ```
 
 ## Current Release Candidate
 
-- Version: `2.0.3`
+- Version: `2.1.0`
 - Primary command: `cedric`
 - Deprecated compatibility command: `cedric-setup`
 - Release mechanism: GitHub Release with generated notes and attached Python artifacts.

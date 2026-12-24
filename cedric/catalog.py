@@ -34,4 +34,10 @@ AUTH_MODULES = {
     "jwt": "Email/password JWT APIs: register, login, refresh, logout, me, password reset stub."
 }
 
-TEMPLATE_VERSION = "2.0.0"
+TEMPLATE_VERSION = "2.1.0"
+
+# Pinned in generated Dockerfiles and CI.
+UV_VERSION = "0.14.0"
+
+# Python used by generated projects. Turso is held back: its driver has no newer wheels.
+PYTHON_VERSIONS = {"default": "3.15", "turso": "3.13"}

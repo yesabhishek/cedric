@@ -8,7 +8,7 @@ Describe the change and the user-facing impact.
 - [ ] `uv run pytest`
 - [ ] `uv build`
 - [ ] Generated at least one sample project for affected framework templates.
-- [ ] Ran `cedric doctor` against generated sample output.
+- [ ] Ran lint and tests inside the generated sample project.
 - [ ] Reviewed release docs for clear setup and usage instructions.
 - [ ] Confirmed docs use no emojis and no em dashes.
 

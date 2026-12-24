@@ -2,6 +2,50 @@
 
 All notable changes to Cedric are documented here.
 
+## 2.1.0
+
+### Security
+
+- Replaced `python-jose` in FastAPI projects with PyJWT. `python-jose` and its
+  dependencies have known vulnerabilities without fixes.
+- Flask `/auth/me` and `/auth/refresh` now require a valid token. They were stubs
+  that answered every caller, and users were kept only in memory.
+- Access and refresh tokens are now distinct, expire separately, and are not
+  interchangeable. Access tokens last 15 minutes instead of 60.
+- Removed the `change-me` signing key. Cedric writes a unique key to a private
+  `.env`, and apps do not start without a key of at least 32 characters.
+- Django defaults to `DEBUG` off, explicit allowed hosts, HTTPS-only cookies,
+  password validators, and authenticated API routes.
+- Development servers and Compose ports bind to localhost only. Docker images run
+  a production server as a non-root user.
+- Generated CI checks dependencies for known vulnerabilities, uses read-only
+  permissions, and pins actions to commits. Dependabot is configured.
+
+### Fixed
+
+- FastAPI projects crashed at startup when `.env` was copied from `.env.example`.
+- Django projects could not run `migrate`, and did not start with Postgres.
+- Turso projects used an archived driver and could not connect.
+- Docker Compose could not reach Postgres, and images failed to use `uv.lock`.
+- Generated docs no longer mention removed `cedric doctor` and `cedric add` commands.
+- Project names that `uv` cannot install are rejected before anything is written.
+
+### Changed
+
+- `cedric init` now runs `uv sync`, so projects start with current dependencies and
+  a `uv.lock`. Use `--no-sync` to skip it.
+- Generated projects use Python 3.15 and current releases: Django 6.1, FastAPI
+  0.168, Flask 3.1, and SQLAlchemy 2.1. Turso projects use Python 3.13 because its
+  driver does not support newer versions.
+- `/auth/refresh` takes the refresh token as the bearer token in all frameworks.
+- Generated tests cover the full auth flow.
+- Cedric requires Python 3.11 or newer. Python 3.10 is no longer supported upstream.
+- PyPI publishing now happens before the GitHub Release is created.
+
+### Removed
+
+- Django with Turso. It has no maintained database backend and never worked.
+
 ## 2.0.3
 
 ### Fixed
